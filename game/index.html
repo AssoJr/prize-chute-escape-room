@@ -1,0 +1,948 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PRIZE CHUTE — you're the last snack in the machine</title>
+<style>
+html,body{margin:0;background:#17142b;height:100%;display:flex;align-items:center;justify-content:center;font-family:Verdana,Geneva,sans-serif}
+#wrap{width:min(1280px,100vw)}
+canvas{width:100%;height:auto;display:block;touch-action:none;cursor:pointer;border-radius:10px;box-shadow:0 18px 60px rgba(0,0,0,.55)}
+</style></head><body><div id="wrap"><canvas id="cv" width="1280" height="480"></canvas></div>
+<script>
+'use strict';
+/* PRIZE CHUTE — one room, one frame: you are the last snack inside a
+   glowing vending machine at an empty night station. Three locks, a
+   clue in plain sight, a keypad and a dial, an inventory — and coins
+   that are both money and counterweight, so every purchase tilts the
+   machine you are trying to escape from. Original art, names, sounds. */
+const W=1280,H=480;
+const COL={ink:'#22303a',cream:'#f6ead2',paper:'#fff7e3',red:'#d64533',redD:'#a52f22',
+ teal:'#14555a',tealL:'#1d7a80',mustard:'#e9a13b',night:'#241f45',night2:'#17142b',
+ green:'#3fae6a',amber:'#e9a13b',bad:'#e05252',glass:'rgba(190,230,235,.16)'};
+/* 12 coils, A1..C4. Three coils are empty: their price tags, read in
+   order, are the coin-vault code — the clue hidden in plain sight. */
+const PRODUCTS=[
+ {code:'A1',name:'MOON CHIPS',price:2,kind:'packet',c:'#7a5fb0',c2:'#a58ad6',flavor:'Sea-salt chips. The moon on the packet is winking at you.'},
+ {code:'A2',name:'POP! COLA',price:2,kind:'can',c:'#c23b4e',c2:'#e87a8a',flavor:'Fizzy, warm, and exactly your height.'},
+ {code:'A3',name:'',price:7,kind:'empty',c:'#8b93a0',c2:'#c8cfd8',flavor:'Empty coil. Only its price tag remains: 7.'},
+ {code:'A4',name:'HONEY BAR',price:3,kind:'bar',c:'#e9a13b',c2:'#f4c46a',flavor:'Honey and oats, glued together with optimism.'},
+ {code:'B1',name:'',price:4,kind:'empty',c:'#8b93a0',c2:'#c8cfd8',flavor:'Empty coil. Only its price tag remains: 4.'},
+ {code:'B2',name:'FIX-IT BAR',price:3,kind:'tool',c:'#1d7a80',c2:'#57b6ba',flavor:'Not a snack. A screwdriver in a snack wrapper. Station logic.'},
+ {code:'B3',name:'GUM DROPS',price:1,kind:'packet',c:'#3fae6a',c2:'#83cf9f',flavor:'Mint drops. One is stuck to the coil, watching.'},
+ {code:'B4',name:'NUT MIX',price:3,kind:'packet',c:'#b06a35',c2:'#d99a5f',flavor:'Mostly peanuts. The label admits it.'},
+ {code:'C1',name:'LEMON FIZZ',price:2,kind:'bottle',c:'#d8c93a',c2:'#efe28a',flavor:'Lemon fizz. The bubbles rise like tiny escape plans.'},
+ {code:'C2',name:'',price:9,kind:'empty',c:'#8b93a0',c2:'#c8cfd8',flavor:'Empty coil. Only its price tag remains: 9.'},
+ {code:'C3',name:'RICE CRACKER',price:2,kind:'packet',c:'#d98e4a',c2:'#f0b978',flavor:'A cracker the size of a door. Tempting, useless.'},
+ {code:'C4',name:'HEAVY SODA',price:2,kind:'can',c:'#2c5f9e',c2:'#6fa3d8',flavor:'A very heavy soda. Whoever stocked this row leaned the whole machine.'}];
+const VAULT_CODE='749';           /* A3=7, B1=4, C2=9 price tags */
+const DIAL_SEQ=['MOON','STAR','COIN'];
+const DIAL_ICONS=['MOON','STAR','COIN','KEY','BELL','FISH','SUN','HEART'];
+const ITEMS={
+ coins:{name:'Coins',icon:'coin',desc:'Money — and counterweight. Spending lightens the right side.'},
+ bent:{name:'Bent coin',icon:'bent',desc:'Too bent to spend. Perfect for the counterweight tray.'},
+ magnet:{name:'Magnet on string',icon:'magnet',desc:'Fishes metal out of grates and drains.'},
+ driver:{name:'Screwdriver',icon:'driver',desc:'From the FIX-IT BAR. Opens the service panel.'},
+ tape:{name:'Sticky tape',icon:'tape',desc:'Mends, sticks, and makes a fine parachute in a pinch.'},
+ coilkey:{name:'Coil key',icon:'key',desc:'Unlocks the prize-flap latch.'},
+ soda:{name:'Heavy soda',icon:'soda',desc:'Serious weight. Carrying it shifts the tilt.'},
+ clip:{name:'Paperclip',icon:'clip',desc:'Fished from the drain. Resets a tripped alarm switch.'},
+ ticket:{name:'Golden ticket',icon:'ticket',desc:'Hidden behind the dial. Someone hid a way out twice.'},
+ snack:{name:'Snack',icon:'snack',desc:'Morale, in packet form.'}};
+const FEATS=['First coin','Vault cracked','First vend','Panel open','Dial solved',
+ 'Perfectly balanced','Out before restock','Golden ticket'];
+const HINTS=[
+ ['Something glints in the coin return.','Click the coin return, bottom left.','Coin return: +2 coins and a bent coin.'],
+ ['Three coils are empty. Their price tags stayed behind.','Read the empty coils in order: A3, then B1, then C2.','Vault code is 7-4-9. Click the vault, type it on the keypad.'],
+ ['The FIX-IT BAR at B2 is not food.','Vend B2 for 3 coins — or shake the machine and risk the alarm.','Keypad: B, 2, VEND. Spending coins also tilts the machine.'],
+ ['The service panel has four screws.','Use the screwdriver on each screw.','Click the panel four times with the screwdriver in your tray.'],
+ ['The flap needs three things: key, dial, balance.','The sticker in the panel shows the dial order. Watch the tilt meter.','Coil key in the latch, dial MOON-STAR-COIN, tilt inside the green.'],
+ ['The flap is open.','Go.','Click the prize flap.']];
+function newGame(mode){
+ return {mode:mode||'story',t:0,stage:0,msg:'Escape through the prize flap — but balance the machine first.',
+  msgT:6,inv:{},coins:0,spent:0,tray:0,shakes:0,alarms:0,hints:0,score:0,
+  locks:{vault:false,panel:false,flap:false},screws:0,dialPos:0,dialProg:0,dialSecret:0,
+  keyMode:'product',entry:'',sel:'',focus:'return',paused:false,over:null,overT:0,
+  char:{x:430,y:398,tx:430,ty:398,face:1,walk:0},tilt:3.2,tiltShown:3.2,
+  vendAnim:null,drop:null,particles:[],feats:{},seenClue:false,sodaTaken:false,
+  snackTray:0,clipGot:false,ticketGot:false,timeLeft:360,started:false,muted:false,
+  shakeAnim:0,flapAnim:0,trainT:14,msgQueue:[]};
+}
+function tiltOf(s){
+ let t=3.2-0.5*s.spent-0.9*s.shakes+0.45*s.tray;
+ if(s.sodaTaken)t-=1.2;
+ return Math.round(t*100)/100;
+}
+function balanced(s){const t=tiltOf(s);return t>=-1&&t<=1;}
+function objective(s){
+ return ['Find some coins','Open the coin vault (lock 1 of 3)','Get the FIX-IT BAR at B2',
+  'Open the service panel (lock 2 of 3)','Key + dial + balance the flap (lock 3 of 3)',
+  'OUT — click the prize flap!'][s.stage]||'';
+}
+function say(s,text,secs){s.msg=text;s.msgT=secs||4.5;}
+function give(s,id,n){s.inv[id]=(s.inv[id]||0)+(n||1);}
+function feat(s,name){if(!s.feats[name]){s.feats[name]=true;s.score+=50;}}
+function stageCheck(s){
+ if(s.stage===0&&s.coins>0)s.stage=1;
+ if(s.stage===1&&s.locks.vault)s.stage=2;
+ if(s.stage===2&&s.inv.driver)s.stage=3;
+ if(s.stage===3&&s.locks.panel)s.stage=4;
+ if(s.stage===4&&s.locks.flap)s.stage=5;
+}
+/* ---------- actions: every route the player (and the tests) can take ---------- */
+let SFX=null; /* set by the browser boot; tests inject a mock */
+function sfx(name,arg){if(SFX)SFX.play(name,arg);}
+function burst(s,x,y,n,c,spread){for(let i=0;i<n;i++)s.particles.push(
+ {x:x,y:y,vx:(Math.random()-0.5)*(spread||160),vy:-Math.random()*140-20,life:0.9+Math.random()*0.6,c:c,r:2+Math.random()*3});}
+function actReturn(s){
+ if(!s.inv.bent){give(s,'bent');s.coins+=2;give(s,'coins',2);feat(s,'First coin');
+  say(s,'Coin return pays out: 2 coins and one bent coin. Your price tag says 99. Nobody has 99.');
+  sfx('coin');burst(s,140,392,10,'#e9a13b');}
+ else say(s,'The coin return is empty now. It tried its best.');
+ stageCheck(s);return true;
+}
+function actVault(s){
+ if(s.locks.vault){say(s,'The vault is open and empty. It smells of warm metal.');return true;}
+ s.keyMode='code';s.entry='';
+ say(s,'Coin vault. A 3-digit code. Three coils in this machine are empty — only their price tags stayed.');
+ sfx('beep',660);return true;
+}
+function enterCode(s,code){
+ if(s.locks.vault)return false;
+ if(code===VAULT_CODE){s.locks.vault=true;s.coins+=4;give(s,'coins',4);give(s,'magnet');
+  feat(s,'Vault cracked');sfx('unlock');burst(s,170,360,26,'#ffd76a',220);
+  say(s,'7-4-9. The empty coils were the clue all along. +4 coins and a magnet on string. Lock 1 of 3 open.');
+  s.keyMode='product';s.entry='';stageCheck(s);return true;}
+ s.entry='';sfx('buzz');s.shakeAnim=Math.max(s.shakeAnim,0.25);
+ say(s,'Wrong code. The vault buzzes like an annoyed fridge. Empty coils, price tags, in order…');
+ return false;
+}
+function vend(s,code){
+ const p=PRODUCTS.find(q=>q.code===code);
+ if(!p)return false;
+ if(p.kind==='empty'){s.seenClue=true;sfx('beep',440);
+  say(s,'Coil '+code+' is empty. Its price tag reads '+p.price+'. Three empty coils…');return false;}
+ if(code==='B2'&&s.inv.driver){say(s,'You already own the screwdriver. One is a tool, two is a lifestyle.');return false;}
+ if(code==='C4'&&s.sodaTaken){say(s,'The heavy soda is already yours. The machine leans a little less.');return false;}
+ if(s.coins<p.price){sfx('buzz');say(s,p.name+' costs '+p.price+' coins. You have '+s.coins+'. The coin return and the vault remember you.');return false;}
+ s.coins-=p.price;s.inv.coins=s.coins;s.spent+=p.price;feat(s,'First vend');
+ s.vendAnim={code:code,t:0};sfx('coil');
+ s.drop={code:code,x:0,y:0,vy:0,t:0};
+ if(code==='B2'){give(s,'driver');say(s,'The coil turns, the FIX-IT BAR drops. A screwdriver! Spending coins lightened the right side — watch the tilt.');}
+ else if(code==='C4'){s.sodaTaken=true;give(s,'soda');say(s,'HEAVY SODA vended. Taking that weight off the right shelf straightens the machine.');}
+ else{s.snackTray++;say(s,p.name+' drops into the tray. Click the flap tray to collect it. Tilt shifted a little.');}
+ if(balanced(s))feat(s,'Perfectly balanced');
+ stageCheck(s);return true;
+}
+function shakeMachine(s){
+ s.shakes++;s.alarms++;s.shakeAnim=0.8;sfx('alarm');burst(s,430,120,14,'#e05252');
+ if(!s.inv.driver&&s.locks.vault){give(s,'driver');
+  say(s,'You rock the machine. The FIX-IT BAR falls — and the alarm wakes up. Alarm '+s.alarms+' of 3. Tilt shifted left.');}
+ else say(s,'You rock the machine. Everything rattles, the alarm counts: '+s.alarms+' of 3. Three alarms and restock comes early.');
+ if(s.alarms>=3)endGame(s,'restock');
+ stageCheck(s);return true;
+}
+function actPanel(s){
+ if(s.locks.panel){say(s,'Inside the panel: a sticker — MOON, then STAR, then COIN. On its back, scratched: "or the other way for the ticket."');return true;}
+ if(!s.inv.driver){say(s,'Service panel, four screws. You need a screwdriver. B2 sells one, sort of.');sfx('beep',440);return false;}
+ s.screws++;sfx('screw',s.screws);burst(s,640,368,6,'#c8cfd8',90);
+ if(s.screws<4){say(s,'Screw '+s.screws+' of 4 out. It drops and rolls somewhere smug.');return true;}
+ s.locks.panel=true;give(s,'coilkey');give(s,'tape');feat(s,'Panel open');sfx('unlock');
+ burst(s,640,368,24,'#83cf9f',200);
+ say(s,'Panel open: a coil key, sticky tape, and a sticker — MOON, STAR, COIN. Lock 2 of 3.');
+ stageCheck(s);return true;
+}
+function turnDial(s,dir){
+ s.dialPos=(s.dialPos+dir+DIAL_ICONS.length)%DIAL_ICONS.length;sfx('dial',s.dialPos);
+ return DIAL_ICONS[s.dialPos];
+}
+function pressDial(s){
+ const icon=DIAL_ICONS[s.dialPos];
+ const want=DIAL_SEQ[s.dialProg];
+ const rev=DIAL_SEQ[DIAL_SEQ.length-1-s.dialSecret];
+ if(s.dialSecret>0&&icon===rev){/* secret route already started: it wins ties */}
+ else if(icon===want){s.dialProg++;sfx('beep',520+s.dialProg*160);
+  if(s.dialProg>=3){feat(s,'Dial solved');say(s,'MOON-STAR-COIN. Something deep in the flap clicks open. Now: key in the latch, tilt in the green.');}
+  else say(s,icon+' clicks in. '+s.dialProg+' of 3. Next: '+DIAL_SEQ[s.dialProg]+'.');
+  return true;}
+ if(icon===rev&&s.dialProg===0){s.dialSecret++;sfx('beep',880);
+  if(s.dialSecret>=3&&!s.ticketGot){s.ticketGot=true;give(s,'ticket');feat(s,'Golden ticket');
+   say(s,'COIN-STAR-MOON — the sticker\'s other way. A hidden slot opens: a GOLDEN TICKET.');s.dialSecret=0;burst(s,820,392,30,'#ffd76a',240);return true;}
+  say(s,icon+'… that felt different. A secret, maybe. '+s.dialSecret+' of 3.');return true;}
+ s.dialProg=0;s.dialSecret=0;s.alarms++;sfx('buzz');
+ say(s,'Wrong icon. The dial resets and the alarm ticks: '+s.alarms+' of 3. The sticker said MOON, STAR, COIN.');
+ if(s.alarms>=3)endGame(s,'restock');
+ return false;
+}
+function actTray(s){
+ /* counterweight tray: park coins (and the bent coin) to push tilt right */
+ if(s.tray>0){s.tray=0;sfx('coin');say(s,'You take your coins back off the counterweight tray. Tilt eases left.');}
+ else{const park=Math.min(3,s.coins)+(s.inv.bent?1:0);
+  if(park<=0){say(s,'Counterweight tray: park coins here to push the tilt right. You have none to park.');return false;}
+  s.tray=park;sfx('coin');say(s,'You park '+park+' coin-weight on the tray. Tilt pushes right. Click again to take them back.');}
+ if(balanced(s))feat(s,'Perfectly balanced');
+ return true;
+}
+function actDrain(s){
+ if(s.clipGot){say(s,'The drain grate. Nothing left but echoes.');return true;}
+ if(!s.inv.magnet){say(s,'Something metal glints under the drain grate. Too deep for fingers. A magnet would fish it out.');return false;}
+ s.clipGot=true;give(s,'clip');sfx('coin');burst(s,560,398,10,'#c8cfd8',110);
+ say(s,'The magnet fishes up a paperclip. It can reset a tripped alarm switch — once.');
+ return true;
+}
+function useClip(s){
+ if(!s.inv.clip)return false;
+ if(s.alarms<=0){say(s,'No alarm to reset. The paperclip waits, unbothered.');return false;}
+ s.inv.clip--;s.alarms=0;sfx('unlock');say(s,'Paperclip in the alarm switch… click. Alarm reset to zero.');return true;
+}
+function actFlap(s){
+ if(s.over)return false;
+ if(s.snackTray>0){s.snackTray--;give(s,'snack');s.score+=20;sfx('thud');
+  say(s,'Snack collected. Morale +1. The flap itself is still locked.');return true;}
+ if(!s.locks.flap){
+  if(s.dialProg<3){say(s,'Prize flap, lock 3 of 3. A dial, a latch for a coil key, and it only moves when the machine stands balanced.');return false;}
+  if(!s.inv.coilkey){say(s,'The dial is solved but the latch wants the coil key from the service panel.');return false;}
+  if(!balanced(s)){sfx('buzz');s.shakeAnim=Math.max(s.shakeAnim,0.3);
+   say(s,'Key turns, dial solved — but the flap is jammed by the lean. Tilt '+tiltOf(s).toFixed(1)+'°, green zone is -1 to +1. Spend, take weight, or park coins on the tray.');return false;}
+  s.locks.flap=true;feat(s,'Perfectly balanced');sfx('unlock');burst(s,430,392,34,'#ffd76a',260);
+  say(s,'Balanced. The flap swings open on dawn light from the platform. GO — click it again!');
+  stageCheck(s);return true;}
+ endGame(s,s.ticketGot?'golden':'out');return true;
+}
+function endGame(s,kind){
+ if(s.over)return;s.over=kind;s.overT=0;
+ if(kind==='out'||kind==='golden'){feat(s,'Out before restock');s.score+=300+(s.ticketGot?200:0);
+  sfx('escape');burst(s,430,380,60,'#ffd76a',320);burst(s,430,380,40,'#83cf9f',260);}
+ else sfx('alarm');
+}
+function hint(s){
+ const tier=Math.min(2,s.hints);s.hints++;s.score=Math.max(0,s.score-15);
+ say(s,'Hint: '+HINTS[s.stage][tier],6);sfx('beep',760);return HINTS[s.stage][tier];
+}
+function examine(s,code){
+ const p=PRODUCTS.find(q=>q.code===code);if(!p)return '';
+ if(p.kind==='empty')s.seenClue=true;
+ say(s,(p.name?p.code+' '+p.name+' — '+p.price+' coins. ':'')+p.flavor,5);
+ sfx('beep',560);return p.flavor;
+}
+function step(s,dt){
+ dt=Math.min(dt,0.05);s.t+=dt;
+ if(s.msgT>0)s.msgT-=dt;
+ if(s.shakeAnim>0)s.shakeAnim-=dt;
+ if(s.over)s.overT+=dt;
+ if(s.mode==='rush'&&!s.over&&s.started){s.timeLeft-=dt;
+  if(s.timeLeft<=0){s.timeLeft=0;endGame(s,'restock');}}
+ /* character walks to the last hotspot, eased; measured in tests */
+ const dx=s.char.tx-s.char.x,dy=s.char.ty-s.char.y;
+ const dist=Math.hypot(dx,dy);
+ if(dist>2){const sp=Math.min(dist,240*dt);s.char.x+=dx/dist*sp;s.char.y+=dy/dist*sp;
+  s.char.face=dx>=0?1:-1;s.char.walk+=dt*11;}
+ else{s.char.x=s.char.tx;s.char.y=s.char.ty;}
+ /* tilt spring: smooth, never snaps */
+ const target=tiltOf(s)+(s.shakeAnim>0?Math.sin(s.t*46)*0.7*s.shakeAnim:0);
+ s.tiltShown+=(target-s.tiltShown)*Math.min(1,dt*7);
+ s.tilt=tiltOf(s);
+ if(s.vendAnim){s.vendAnim.t+=dt;if(s.vendAnim.t>0.9)s.vendAnim=null;}
+ if(s.drop){s.drop.t+=dt;s.drop.vy+=900*dt;s.drop.y+=s.drop.vy*dt;
+  if(s.drop.y>150){s.drop.y=150;s.drop.vy*=-0.35;if(Math.abs(s.drop.vy)<60)s.drop=null;}}
+ for(const p of s.particles){p.x+=p.vx*dt;p.y+=p.vy*dt;p.vy+=300*dt;p.life-=dt;}
+ s.particles=s.particles.filter(p=>p.life>0).slice(-160);
+ s.trainT-=dt;if(s.trainT<-4)s.trainT=22+Math.random()*10;
+ s.flapAnim+=(((s.locks.flap)?1:0)-s.flapAnim)*Math.min(1,dt*5);
+}
+function solveActions(s,route){
+ /* the exact clicks a player makes; used by the completion tests */
+ const log=[];
+ const doA=(name,fn)=>{log.push(name+':'+fn());stageCheck(s);};
+ doA('return',()=>actReturn(s));
+ doA('vault-open',()=>actVault(s));
+ doA('code',()=>enterCode(s,VAULT_CODE));
+ if(route==='shake')doA('shake',()=>shakeMachine(s));
+ else doA('vend-driver',()=>vend(s,'B2'));
+ for(let i=0;i<4;i++)doA('screw'+i,()=>actPanel(s));
+ doA('drain',()=>actDrain(s));
+ doA('vend-soda',()=>vend(s,'C4'));
+ for(const icon of DIAL_SEQ){
+   while(DIAL_ICONS[s.dialPos]!==icon)turnDial(s,1);
+   doA('dial-'+icon,()=>pressDial(s));}
+ doA('flap-unlock',()=>actFlap(s));
+ doA('flap-escape',()=>actFlap(s));
+ return log;
+}
+/* ---------- procedural audio: no assets, starts on first gesture ---------- */
+function makeAudio(ctxFactory){
+ let ctx=null,master=null,hum=null,muted=false,started=0;
+ const counts={};
+ function ensure(){
+  if(ctx)return true;
+  const AC=ctxFactory||(typeof window!=='undefined'&&(window.AudioContext||window.webkitAudioContext));
+  if(!AC)return false;
+  ctx=typeof AC==='function'&&AC.prototype&&AC.prototype.createOscillator?new AC():AC;
+  master=ctx.createGain();master.gain.value=muted?0:0.5;master.connect(ctx.destination);
+  /* machine hum: two detuned sines through a lowpass, very quiet */
+  hum=ctx.createGain();hum.gain.value=0.018;
+  const f=ctx.createBiquadFilter();f.type='lowpass';f.frequency.value=240;
+  for(const fr of [100,150]){const o=ctx.createOscillator();o.type='sine';o.frequency.value=fr;o.connect(f);o.start();}
+  f.connect(hum);hum.connect(master);started++;
+  return true;
+ }
+ function tone(freq,dur,type,vol,when,slide){
+  if(!ctx)return;const t0=ctx.currentTime+(when||0);
+  const o=ctx.createOscillator(),g=ctx.createGain();
+  o.type=type||'sine';o.frequency.setValueAtTime(freq,t0);
+  if(slide)o.frequency.exponentialRampToValueAtTime(Math.max(30,slide),t0+dur);
+  g.gain.setValueAtTime(vol||0.12,t0);g.gain.exponentialRampToValueAtTime(0.0001,t0+dur);
+  o.connect(g);g.connect(master);o.start(t0);o.stop(t0+dur+0.02);
+ }
+ function noise(dur,vol,freq,when){
+  if(!ctx)return;const t0=ctx.currentTime+(when||0);
+  const len=Math.max(1,(ctx.sampleRate*dur)|0),buf=ctx.createBuffer(1,len,ctx.sampleRate);
+  const d=buf.getChannelData(0);for(let i=0;i<len;i++)d[i]=(Math.random()*2-1)*(1-i/len);
+  const src=ctx.createBufferSource();src.buffer=buf;
+  const f=ctx.createBiquadFilter();f.type='bandpass';f.frequency.value=freq||1200;
+  const g=ctx.createGain();g.gain.value=vol||0.1;
+  src.connect(f);f.connect(g);g.connect(master);src.start(t0);
+ }
+ function play(name,arg){
+  counts[name]=(counts[name]||0)+1;
+  if(muted)return;
+  if(!ensure())return;
+  if(ctx.state==='suspended'&&ctx.resume)ctx.resume();
+  switch(name){
+   case 'coin':tone(1560,0.09,'square',0.05);tone(2090,0.14,'square',0.05,0.05);noise(0.05,0.04,5200);break;
+   case 'beep':tone(arg||660,0.09,'square',0.045);break;
+   case 'buzz':tone(140,0.28,'sawtooth',0.09,0,90);break;
+   case 'coil':noise(0.55,0.07,700);tone(180,0.55,'triangle',0.06,0,320);tone(1200,0.08,'square',0.04,0.55);break;
+   case 'thud':tone(90,0.22,'sine',0.22,0,45);noise(0.12,0.1,300);break;
+   case 'screw':tone(900+(arg||1)*220,0.16,'square',0.035,0,1400+(arg||1)*220);noise(0.1,0.03,3400);break;
+   case 'dial':tone(500+(arg||0)*70,0.06,'square',0.05);noise(0.03,0.05,2600);break;
+   case 'unlock':tone(740,0.12,'triangle',0.12);tone(1100,0.2,'triangle',0.12,0.09);noise(0.08,0.05,2000,0.02);break;
+   case 'alarm':for(let i=0;i<3;i++){tone(880,0.16,'square',0.07,i*0.2);tone(660,0.16,'square',0.07,i*0.2+0.1);}break;
+   case 'train':noise(1.6,0.05,420);tone(392,0.5,'sine',0.05,0.1);tone(311,0.7,'sine',0.05,0.55);break;
+   case 'escape':[523,659,784,1046,1318].forEach((f,i)=>tone(f,0.34,'triangle',0.13,i*0.11));
+     noise(0.4,0.04,6000,0.2);break;
+  }
+ }
+ return {play:play,counts:counts,
+  setMuted:function(m){muted=m;if(master)master.gain.value=m?0:0.5;},
+  isMuted:function(){return muted;},
+  startedCount:function(){return started;},
+  hasCtx:function(){return !!ctx;}};
+}
+/* ---------- layout: one frame, machine left, station right ---------- */
+const GEO={machine:{x:36,y:48,w:888,h:360},colX:[143,302,461,620],
+ rowY:[84,172,260],boardY:[154,242,330],
+ vault:{x:186,y:340,w:104,h:60},ret:{x:80,y:340,w:92,h:60},
+ flap:{x:322,y:336,w:218,h:66},drain:{x:552,y:352,w:58,h:48},
+ panel:{x:620,y:338,w:72,h:62},keypad:{x:716,y:118,w:188,h:140},
+ dial:{cx:772,cy:350,r:34}};
+function productRect(i){const col=i%4,row=(i/4)|0;
+ return {x:GEO.colX[col]-62,y:GEO.rowY[row],w:124,h:70,cx:GEO.colX[col]};}
+function hotspots(s){
+ const hs=PRODUCTS.map((p,i)=>{const r=productRect(i);
+  return {id:'prod:'+p.code,x:r.x,y:r.y,w:r.w,h:r.h,standX:r.cx,standY:GEO.boardY[(i/4)|0]};});
+ hs.push({id:'return',...GEO.ret,standX:126,standY:400});
+ hs.push({id:'vault',...GEO.vault,standX:238,standY:400});
+ hs.push({id:'flap',...GEO.flap,standX:431,standY:400});
+ hs.push({id:'drain',...GEO.drain,standX:581,standY:400});
+ hs.push({id:'panel',...GEO.panel,standX:656,standY:400});
+ hs.push({id:'dial',x:GEO.dial.cx-42,y:GEO.dial.cy-42,w:84,h:84,standX:656,standY:400});
+ hs.push({id:'tray',x:828,y:322,w:76,h:34,standX:656,standY:400});
+ hs.push({id:'shake',x:828,y:364,w:76,h:34,standX:656,standY:400});
+ return hs;
+}
+function keypadButtons(s){
+ const labels=s.keyMode==='code'
+  ?['1','2','3','DEL','4','5','6','0','7','8','9','ENTER']
+  :['A','B','C','DEL','1','2','3','4','VEND','MODE','HINT','SHAKE'];
+ const bw=42,bh=38,gx=6,gy=6,x0=GEO.keypad.x,y0=GEO.keypad.y;
+ return labels.map((label,i)=>({label:label,x:x0+(i%4)*(bw+gx),y:y0+((i/4)|0)*(bh+gy),w:bw,h:bh}));
+}
+function rr(c,x,y,w,h,r){c.beginPath();c.moveTo(x+r,y);c.arcTo(x+w,y,x+w,y+h,r);
+ c.arcTo(x+w,y+h,x,y+h,r);c.arcTo(x,y+h,x,y,r);c.arcTo(x,y,x+w,y,r);c.closePath();}
+function txt(c,t,x,y,size,color,align,weight){c.fillStyle=color;c.font=(weight||'bold')+' '+size+'px Verdana,Geneva,sans-serif';
+ c.textAlign=align||'left';c.textBaseline='middle';c.fillText(t,x,y);}
+function wrap(c,t,x,y,maxW,size,color,lh,align){
+ c.font='bold '+size+'px Verdana,Geneva,sans-serif';c.fillStyle=color;
+ c.textAlign=align||'left';c.textBaseline='middle';
+ const words=t.split(' ');let line='',yy=y;
+ for(const w of words){const test=line?line+' '+w:w;
+  if(c.measureText(test).width>maxW&&line){c.fillText(line,x,yy);line=w;yy+=lh;}
+  else line=test;}
+ if(line)c.fillText(line,x,yy);return yy;
+}
+function drawLock(c,x,y,open,label){
+ c.save();c.translate(x,y);
+ c.strokeStyle=open?COL.green:COL.mustard;c.lineWidth=4;
+ c.beginPath();c.arc(0,-4,8,Math.PI,0);if(open){c.moveTo(8,-4);c.lineTo(13,-11);}c.stroke();
+ c.fillStyle=open?COL.green:COL.mustard;rr(c,-11,-4,22,18,4);c.fill();
+ c.fillStyle=COL.ink;c.beginPath();c.arc(0,4,3.4,0,7);c.fill();c.fillRect(-1.6,4,3.2,6);
+ txt(c,label,0,24,9,open?COL.green:'#cbbfa5','center');c.restore();
+}
+function drawProduct(c,p,i,s,t){
+ const r=productRect(i),slide=s.tiltShown*2.2;
+ const bob=Math.sin(t*1.6+i*1.7)*1.2;
+ c.save();c.translate(slide,0);
+ /* coil spiral in front of the slot */
+ c.strokeStyle='rgba(34,48,58,.55)';c.lineWidth=3;c.beginPath();
+ for(let k=0;k<=40;k++){const a=k/40*Math.PI*6;
+  const x=r.x+8+k/40*(r.w-16),y=r.y+r.h-8+Math.sin(a)*5;
+  k?c.lineTo(x,y):c.moveTo(x,y);}
+ c.stroke();
+ if(p.kind==='empty'){
+  c.strokeStyle='rgba(34,48,58,.35)';c.setLineDash([5,5]);c.lineWidth=2;
+  rr(c,r.cx-34,r.y+8,68,44,8);c.stroke();c.setLineDash([]);
+  txt(c,'EMPTY',r.cx,r.y+30,13,'rgba(34,48,58,.45)','center');
+ }else{
+  const w=p.kind==='can'||p.kind==='bottle'?48:98,h=56,x=r.cx-w/2,y=r.y+4+bob;
+  const vend=s.vendAnim&&s.vendAnim.code===p.code;
+  const dropY=vend?Math.sin(Math.min(1,s.vendAnim.t/0.9)*Math.PI)*10:0;
+  c.save();c.translate(0,dropY);
+  c.fillStyle='rgba(0,0,0,.18)';rr(c,x+3,y+4,w,h,9);c.fill();
+  const g=c.createLinearGradient(x,y,x+w,y);g.addColorStop(0,p.c2);g.addColorStop(0.45,p.c);g.addColorStop(1,p.c);
+  c.fillStyle=g;rr(c,x,y,w,h,p.kind==='can'?7:10);c.fill();
+  c.strokeStyle=COL.ink;c.lineWidth=2.4;rr(c,x,y,w,h,p.kind==='can'?7:10);c.stroke();
+  if(p.kind==='can'){c.fillStyle='#dfe6ec';rr(c,x+4,y+3,w-8,9,4);c.fill();
+   c.strokeStyle=COL.ink;c.lineWidth=1.6;rr(c,x+4,y+3,w-8,9,4);c.stroke();}
+  if(p.kind==='bottle'){c.fillStyle=p.c;rr(c,r.cx-9,y-7,18,12,4);c.fill();
+   c.strokeStyle=COL.ink;c.strokeRect(r.cx-9,y-7,18,12);}
+  if(p.kind==='tool'){c.save();c.translate(r.cx,y+28);c.rotate(-0.6);
+   c.fillStyle='#f2f5f7';c.fillRect(-4,-20,8,30);c.beginPath();c.arc(0,-22,8,0,7);c.fill();
+   c.fillStyle=COL.red;rr(c,-7,8,14,18,5);c.fill();c.restore();}
+  c.fillStyle='rgba(255,247,227,.92)';
+  if(w<=60){ /* narrow can/bottle: both words stacked inside the strip */
+   rr(c,x+3,y+h-31,w-6,26,5);c.fill();
+   txt(c,p.name.split(' ')[0],r.cx,y+h-22,9,COL.ink,'center');
+   txt(c,p.name.split(' ').slice(1).join(' '),r.cx,y+h-11,9,COL.ink,'center');
+  }else{
+   rr(c,x+5,y+h-24,w-10,19,5);c.fill();
+   const nm=p.name.length>10?p.name.split(' ')[0]:p.name;
+   txt(c,nm,r.cx-8,y+h-14,11,COL.ink,'center');
+   if(p.name.length>10)txt(c,p.name.split(' ').slice(1).join(' '),r.cx,y+13,9,'rgba(255,247,227,.95)','center');
+  }
+  c.restore();
+ }
+ /* price tag: the clue, in plain sight */
+ const tagX=r.cx+52,tagY=r.y+r.h-13;
+ c.save();c.translate(tagX,tagY);c.rotate(0.1);
+ c.fillStyle=p.kind==='empty'?'#ffd76a':COL.paper;rr(c,-21,-11,42,22,5);c.fill();
+ c.strokeStyle=COL.ink;c.lineWidth=2;rr(c,-21,-11,42,22,5);c.stroke();
+ txt(c,p.code+' · '+p.price,0,1,11,COL.ink,'center');c.restore();
+ if(p.kind==='empty'&&(s.seenClue||s.locks.vault)){
+  c.strokeStyle=COL.red;c.lineWidth=3;c.beginPath();
+  c.arc(tagX,tagY,27+Math.sin(t*4)*2,0,7);c.stroke();}
+ c.restore();
+}
+function drawCharacter(c,s,t){
+ const ch=s.char,bob=Math.abs(Math.sin(ch.walk))*3,idle=Math.sin(t*2.2)*1.4;
+ const moving=Math.hypot(ch.tx-ch.x,ch.ty-ch.y)>3;
+ const y=ch.y-(moving?bob:idle);
+ const halo=c.createRadialGradient(ch.x,y-46,6,ch.x,y-46,64);
+ halo.addColorStop(0,'rgba(255,215,106,.42)');halo.addColorStop(1,'rgba(255,215,106,0)');
+ c.fillStyle=halo;c.beginPath();c.arc(ch.x,y-46,64,0,7);c.fill();
+ c.strokeStyle='rgba(233,161,59,.85)';c.lineWidth=2.6;c.beginPath();
+ c.ellipse(ch.x,y+1,27,6.5,0,0,7);c.stroke();
+ c.save();c.translate(ch.x,y);c.scale(ch.face*1.32,1.32);
+ c.fillStyle='rgba(0,0,0,.25)';c.beginPath();c.ellipse(0,2,20,5,0,0,7);c.fill();
+ /* legs */
+ c.strokeStyle=COL.ink;c.lineWidth=6;c.lineCap='round';
+ const sw=moving?Math.sin(ch.walk)*9:4;
+ c.beginPath();c.moveTo(-3,-16);c.lineTo(-3+sw,-1);c.moveTo(4,-16);c.lineTo(4-sw,-1);c.stroke();
+ /* body: teal coat, mustard scarf */
+ c.fillStyle=COL.tealL;rr(c,-14,-44,28,30,10);c.fill();
+ c.strokeStyle=COL.ink;c.lineWidth=2.4;rr(c,-14,-44,28,30,10);c.stroke();
+ c.fillStyle=COL.mustard;rr(c,-14,-46,28,9,4);c.fill();
+ c.strokeStyle=COL.mustard;c.lineWidth=6;c.beginPath();
+ c.moveTo(-10,-40);c.quadraticCurveTo(-26,-34+Math.sin(t*5)*3,-30,-24+Math.sin(t*5+1)*4);c.stroke();
+ /* wind-up key on the back, turning while walking */
+ c.save();c.translate(-16,-32);c.rotate(moving?t*7:0.6);
+ c.strokeStyle='#c8a24a';c.lineWidth=3.4;
+ c.beginPath();c.moveTo(0,0);c.lineTo(-9,0);c.stroke();
+ c.beginPath();c.arc(-13,-6,5.5,0,7);c.arc(-13,6,5.5,0,7);c.stroke();c.restore();
+ /* head */
+ c.fillStyle='#f2c79b';c.beginPath();c.arc(2,-56,13,0,7);c.fill();
+ c.strokeStyle=COL.ink;c.lineWidth=2.4;c.stroke();
+ c.fillStyle=COL.red;c.beginPath();c.arc(2,-60,13,Math.PI,0);c.fill();
+ c.fillRect(-11,-61,30,5);
+ const blink=(t%3.4)>3.22;
+ c.fillStyle=COL.ink;
+ if(blink)c.fillRect(6,-57,7,2);else{c.beginPath();c.arc(9,-56,2.4,0,7);c.fill();}
+ c.strokeStyle=COL.ink;c.lineWidth=2;c.beginPath();c.arc(8,-50,4,0.2,2.4);c.stroke();
+ /* arm reaching */
+ c.strokeStyle=COL.tealL;c.lineWidth=7;c.beginPath();
+ c.moveTo(10,-38);c.lineTo(22,-30+(moving?Math.sin(ch.walk)*4:Math.sin(t*2)*2));c.stroke();
+ c.restore();
+ /* price tag 99 pinned to the scarf: the joke that is also the story */
+ c.save();c.translate(ch.x+27*ch.face,y-53);c.rotate(0.18);
+ c.fillStyle='#ffd76a';rr(c,-27,-10,54,20,5);c.fill();
+ c.strokeStyle=COL.ink;c.lineWidth=1.8;rr(c,-27,-10,54,20,5);c.stroke();
+ txt(c,'YOU · 99',0,1,11,COL.ink,'center');c.restore();
+}
+function drawStation(c,s,t){
+ /* night platform to the right of the machine */
+ const g=c.createLinearGradient(924,0,1280,480);
+ g.addColorStop(0,'#2b2456');g.addColorStop(1,'#17142b');
+ c.fillStyle=g;c.fillRect(924,40,356,440);
+ for(let i=0;i<46;i++){const x=936+((i*83)%330),y=56+((i*47)%150);
+  c.fillStyle='rgba(255,247,227,'+(0.25+0.55*Math.abs(Math.sin(t*0.9+i)))+')';
+  c.fillRect(x,y,2,2);}
+ c.fillStyle='#f6ead2';c.beginPath();c.arc(1218,86,24,0,7);c.fill();
+ c.fillStyle='#2b2456';c.beginPath();c.arc(1207,79,21,0,7);c.fill();
+ /* departure board */
+ c.fillStyle='#101828';rr(c,948,58,196,86,8);c.fill();
+ c.strokeStyle=COL.mustard;c.lineWidth=3;rr(c,948,58,196,86,8);c.stroke();
+ txt(c,'LAST TRAIN',1046,78,17,COL.mustard,'center');
+ txt(c,'23:47  GONE',1046,104,16,'#e05252','center');
+ txt(c,'RESTOCK 06:00',1046,128,15,COL.cream,'center');
+ /* clock */
+ c.fillStyle=COL.paper;c.beginPath();c.arc(1196,182,34,0,7);c.fill();
+ c.strokeStyle=COL.ink;c.lineWidth=4;c.stroke();
+ for(let i=0;i<12;i++){const a=i/12*Math.PI*2;
+  c.fillStyle=COL.ink;c.fillRect(1196+Math.sin(a)*27-1.5,182-Math.cos(a)*27-1.5,3,3);}
+ const mins=47+ (s.t/60),hrs=23+mins/60;
+ c.strokeStyle=COL.ink;c.lineWidth=4;c.beginPath();c.moveTo(1196,182);
+ c.lineTo(1196+Math.sin(hrs/12*Math.PI*2)*17,182-Math.cos(hrs/12*Math.PI*2)*17);c.stroke();
+ c.lineWidth=3;c.beginPath();c.moveTo(1196,182);
+ c.lineTo(1196+Math.sin(mins/60*Math.PI*2)*25,182-Math.cos(mins/60*Math.PI*2)*25);c.stroke();
+ c.strokeStyle=COL.red;c.lineWidth=1.6;c.beginPath();c.moveTo(1196,182);
+ const sec=(s.t%60)/60*Math.PI*2;
+ c.lineTo(1196+Math.sin(sec)*28,182-Math.cos(sec)*28);c.stroke();
+ /* poster */
+ c.save();c.translate(990,188);c.rotate(-0.03);
+ c.fillStyle=COL.cream;rr(c,-38,-52,76,104,5);c.fill();
+ c.strokeStyle=COL.ink;c.lineWidth=2.4;rr(c,-38,-52,76,104,5);c.stroke();
+ txt(c,'SNACKS',0,-34,15,COL.red,'center');txt(c,'24 HRS',0,-14,13,COL.teal,'center');
+ c.fillStyle=COL.mustard;c.beginPath();c.arc(0,16,17,0,7);c.fill();
+ txt(c,'99',0,17,15,COL.ink,'center');
+ txt(c,'try the',0,33,10,COL.ink,'center');txt(c,'FIX-IT BAR',0,47,10,COL.ink,'center');
+ c.restore();
+ /* bench + platform */
+ c.fillStyle='#3a3358';c.fillRect(924,404,356,76);
+ c.strokeStyle='rgba(246,234,210,.25)';c.lineWidth=2;
+ for(let x=944;x<1280;x+=44){c.beginPath();c.moveTo(x,404);c.lineTo(x-16,480);c.stroke();}
+ c.fillStyle='#57497e';rr(c,1064,352,168,14,5);c.fill();rr(c,1064,322,168,12,5);c.fill();
+ c.fillStyle='#2c2450';c.fillRect(1080,366,12,40);c.fillRect(1204,366,12,40);
+ /* machine glow spilling on the platform, a suitcase, a station cat */
+ const glow=c.createRadialGradient(960,400,10,960,400,240);
+ glow.addColorStop(0,'rgba(255,180,90,.30)');glow.addColorStop(1,'rgba(255,180,90,0)');
+ c.fillStyle=glow;c.fillRect(924,300,356,180);
+ c.fillStyle='#7a4a2b';rr(c,964,368,58,40,7);c.fill();
+ c.strokeStyle=COL.ink;c.lineWidth=2.4;rr(c,964,368,58,40,7);c.stroke();
+ c.strokeStyle='#4a2c17';c.lineWidth=4;c.beginPath();
+ c.moveTo(982,368);c.quadraticCurveTo(993,354,1004,368);c.stroke();
+ c.fillStyle=COL.mustard;c.fillRect(964,384,58,6);
+ c.save();c.translate(1136,322); /* cat asleep on the bench */
+ c.fillStyle='#57497e';c.beginPath();c.ellipse(0,0,30,13,0,0,7);c.fill();
+ c.beginPath();c.arc(28,-6,11,0,7);c.fill();
+ c.beginPath();c.moveTo(20,-14);c.lineTo(23,-24);c.lineTo(28,-15);
+ c.moveTo(30,-15);c.lineTo(36,-23);c.lineTo(38,-13);c.closePath();c.fill();
+ c.strokeStyle='#57497e';c.lineWidth=6;c.lineCap='round';c.beginPath();
+ c.moveTo(-28,2);c.quadraticCurveTo(-46,4+Math.sin(t*1.8)*4,-48,-10+Math.sin(t*1.8)*4);c.stroke();
+ c.strokeStyle='rgba(246,234,210,.7)';c.lineWidth=2;c.beginPath();
+ c.arc(31,-6,4,0.3,2.6);c.stroke();c.restore();
+ /* train passing: light sweep + lit windows */
+ if(s.trainT<0){const p=1+s.trainT/4,x=924+p*420-160;
+  const lg=c.createLinearGradient(x-120,0,x+160,0);
+  lg.addColorStop(0,'rgba(255,215,106,0)');lg.addColorStop(0.5,'rgba(255,215,106,.28)');
+  lg.addColorStop(1,'rgba(255,215,106,0)');
+  c.fillStyle=lg;c.fillRect(924,240,356,170);
+  c.fillStyle='#1c1838';rr(c,x,262,300,104,16);c.fill();
+  for(let i=0;i<5;i++){c.fillStyle='#ffd76a';rr(c,x+18+i*56,282,40,34,6);c.fill();}
+  c.fillStyle=COL.red;c.fillRect(x,336,300,10);}
+}
+function drawDialIcon(c,icon,x,y,r,color){
+ c.save();c.translate(x,y);c.strokeStyle=color;c.fillStyle=color;c.lineWidth=2.4;
+ if(icon==='MOON'){c.beginPath();c.arc(0,0,r,0.6,5.6);c.stroke();
+  c.beginPath();c.arc(r*0.45,-r*0.2,r*0.75,0.8,5.4);c.stroke();}
+ else if(icon==='STAR'){c.beginPath();
+  for(let i=0;i<10;i++){const a=-Math.PI/2+i*Math.PI/5,rad=i%2?r*0.45:r;
+   const px=Math.cos(a)*rad,py=Math.sin(a)*rad;i?c.lineTo(px,py):c.moveTo(px,py);}
+  c.closePath();c.fill();}
+ else if(icon==='COIN'){c.beginPath();c.arc(0,0,r*0.85,0,7);c.stroke();
+  txt(c,'¢',0,1,r*1.15,color,'center');}
+ else if(icon==='KEY'){c.beginPath();c.arc(-r*0.35,0,r*0.5,0,7);c.stroke();
+  c.beginPath();c.moveTo(0,0);c.lineTo(r,0);c.moveTo(r*0.7,0);c.lineTo(r*0.7,r*0.55);c.stroke();}
+ else if(icon==='BELL'){c.beginPath();c.arc(0,-r*0.15,r*0.75,Math.PI,0);
+  c.lineTo(r*0.85,r*0.6);c.lineTo(-r*0.85,r*0.6);c.closePath();c.stroke();
+  c.beginPath();c.arc(0,r*0.85,r*0.22,0,7);c.fill();}
+ else if(icon==='FISH'){c.beginPath();c.ellipse(0,0,r,r*0.55,0,0,7);c.stroke();
+  c.beginPath();c.moveTo(r*0.8,0);c.lineTo(r*1.25,-r*0.55);c.lineTo(r*1.25,r*0.55);c.closePath();c.fill();
+  c.beginPath();c.arc(-r*0.45,-r*0.1,2,0,7);c.fill();}
+ else if(icon==='SUN'){c.beginPath();c.arc(0,0,r*0.55,0,7);c.stroke();
+  for(let i=0;i<8;i++){const a=i/8*Math.PI*2;c.beginPath();
+   c.moveTo(Math.cos(a)*r*0.75,Math.sin(a)*r*0.75);
+   c.lineTo(Math.cos(a)*r*1.1,Math.sin(a)*r*1.1);c.stroke();}}
+ else{c.beginPath();c.moveTo(0,r*0.85);
+  c.bezierCurveTo(-r*1.3,-r*0.1,-r*0.55,-r*1.05,0,-r*0.35);
+  c.bezierCurveTo(r*0.55,-r*1.05,r*1.3,-r*0.1,0,r*0.85);c.fill();}
+ c.restore();
+}
+function drawItemIcon(c,id,x,y,sc){
+ c.save();c.translate(x,y);c.scale(sc||1,sc||1);
+ if(id==='coins'||id==='bent'){c.fillStyle='#e9a13b';c.beginPath();c.arc(0,0,11,0,7);c.fill();
+  c.strokeStyle=COL.ink;c.lineWidth=2;c.stroke();txt(c,id==='bent'?'~':'¢',0,1,13,COL.ink,'center');}
+ else if(id==='magnet'){c.strokeStyle=COL.red;c.lineWidth=7;c.beginPath();c.arc(0,-2,10,Math.PI,0);c.stroke();
+  c.strokeStyle='#dfe6ec';c.lineWidth=7;c.beginPath();c.moveTo(-10,-2);c.lineTo(-10,7);
+  c.moveTo(10,-2);c.lineTo(10,7);c.stroke();
+  c.strokeStyle=COL.ink;c.lineWidth=1.6;c.beginPath();c.moveTo(0,-12);c.lineTo(6,-20);c.stroke();}
+ else if(id==='driver'){c.rotate(-0.6);c.fillStyle='#f2f5f7';c.fillRect(-3,-16,6,20);
+  c.fillStyle=COL.red;rr(c,-6,3,12,15,4);c.fill();c.strokeStyle=COL.ink;c.lineWidth=1.8;rr(c,-6,3,12,15,4);c.stroke();}
+ else if(id==='tape'){c.fillStyle='rgba(190,230,235,.85)';c.beginPath();c.arc(0,0,12,0,7);c.fill();
+  c.strokeStyle=COL.ink;c.lineWidth=2;c.stroke();c.fillStyle=COL.paper;
+  c.beginPath();c.arc(0,0,5.5,0,7);c.fill();c.stroke();}
+ else if(id==='coilkey'){c.strokeStyle='#c8a24a';c.lineWidth=3.4;
+  c.beginPath();c.arc(-7,0,6.5,0,7);c.stroke();c.beginPath();
+  c.moveTo(0,0);c.lineTo(15,0);c.moveTo(10,0);c.lineTo(10,6);c.moveTo(15,0);c.lineTo(15,8);c.stroke();}
+ else if(id==='soda'){c.fillStyle='#2c5f9e';rr(c,-9,-15,18,30,5);c.fill();
+  c.fillStyle='#dfe6ec';rr(c,-9,-15,18,6,3);c.fill();
+  c.strokeStyle=COL.ink;c.lineWidth=2;rr(c,-9,-15,18,30,5);c.stroke();
+  txt(c,'H',0,3,11,'#fff','center');}
+ else if(id==='clip'){c.strokeStyle='#9fb2c4';c.lineWidth=3;
+  rr(c,-6,-14,12,28,6);c.stroke();rr(c,-2.5,-9,5,18,3);c.stroke();}
+ else if(id==='ticket'){c.fillStyle='#ffd76a';rr(c,-16,-9,32,18,4);c.fill();
+  c.strokeStyle=COL.ink;c.lineWidth=2;rr(c,-16,-9,32,18,4);c.stroke();
+  txt(c,'★',0,1,14,COL.red,'center');}
+ else{c.fillStyle='#3fae6a';rr(c,-11,-14,22,28,5);c.fill();
+  c.strokeStyle=COL.ink;c.lineWidth=2;rr(c,-11,-14,22,28,5);c.stroke();
+  txt(c,'YUM',0,1,8,'#fff','center');}
+ c.restore();
+}
+function draw(c,s){
+ const t=s.t;
+ c.fillStyle=COL.night2;c.fillRect(0,0,W,H);
+ drawStation(c,s,t);
+ /* top bar: title, objective, locks, score */
+ c.fillStyle='#100d24';c.fillRect(0,0,W,44);
+ txt(c,'PRIZE CHUTE',18,22,21,'#ffd76a','left');
+ txt(c,'▶ '+(s.over?(s.over==='restock'?'Restocked. Try again — shake less.':'OUT — before restock!'):objective(s)),196,22,16,COL.cream,'left');
+ drawLock(c,742,15,s.locks.vault,'VAULT');
+ drawLock(c,796,15,s.locks.panel,'PANEL');
+ drawLock(c,850,15,s.locks.flap,'FLAP');
+ txt(c,'SCORE '+s.score,906,22,14,COL.cream,'left');
+ if(s.mode==='rush'){const mm=(s.timeLeft/60)|0,ss=('0'+((s.timeLeft%60)|0)).slice(-2);
+  txt(c,'RESTOCK '+mm+':'+ss,1110,22,16,s.timeLeft<60?COL.bad:COL.mustard,'left');}
+ else txt(c,'STORY · H hint · M sound',1030,22,13,'#9d94c4','left');
+ /* machine body, leaning with the tilt the player caused */
+ c.save();c.translate(480,408);c.rotate(s.tiltShown*0.006);c.translate(-480,-408);
+ const mg=c.createLinearGradient(36,48,924,408);
+ mg.addColorStop(0,'#e4573f');mg.addColorStop(0.6,COL.red);mg.addColorStop(1,COL.redD);
+ c.fillStyle=mg;rr(c,36,48,888,360,22);c.fill();
+ c.strokeStyle=COL.ink;c.lineWidth=4;rr(c,36,48,888,360,22);c.stroke();
+ txt(c,'★ SNACKS · TOOLS · ONE (1) YOU ★',382,64,15,'#ffe9c9','center');
+ /* interior */
+ const flicker=0.94+0.06*Math.sin(t*31)*Math.sin(t*7.3);
+ const ig=c.createLinearGradient(0,72,0,402);
+ ig.addColorStop(0,'#fff3d6');ig.addColorStop(1,'#f3d9a4');
+ c.fillStyle=ig;rr(c,62,74,640,328,14);c.fill();
+ c.save();rr(c,62,74,640,328,14);c.clip();
+ c.fillStyle='rgba(255,255,255,'+(0.10*flicker)+')';c.fillRect(62,74,640,60);
+ /* shelf boards */
+ for(const by of GEO.boardY){c.fillStyle='#8a5a34';c.fillRect(70,by,624,9);
+  c.fillStyle='#6e4525';c.fillRect(70,by+9,624,4);}
+ PRODUCTS.forEach((p,i)=>drawProduct(c,p,i,s,t));
+ /* sold-out sign: the clue, in plain sight */
+ c.save();c.translate(382,161);c.rotate(-0.02);
+ c.fillStyle=COL.paper;rr(c,-112,-15,224,30,7);c.fill();
+ c.strokeStyle=COL.red;c.lineWidth=3;rr(c,-112,-15,224,30,7);c.stroke();
+ txt(c,'SOLD OUT: A3 · B1 · C2',0,1,16,COL.red,'center');c.restore();
+ /* bottom strip: coin return, vault, flap, drain, panel */
+ const R=GEO.ret;c.fillStyle='#7c2a1e';rr(c,R.x,R.y,R.w,R.h,9);c.fill();
+ c.strokeStyle=COL.ink;c.lineWidth=2.6;rr(c,R.x,R.y,R.w,R.h,9);c.stroke();
+ c.fillStyle='#2c1a12';rr(c,R.x+12,R.y+10,R.w-24,24,7);c.fill();
+ txt(c,'COIN RETURN',R.x+R.w/2,R.y+48,11,COL.cream,'center');
+ if(!s.inv.bent){c.fillStyle='#ffd76a';c.beginPath();
+  c.arc(R.x+30+Math.sin(t*3)*2,R.y+22,7,0,7);c.fill();
+  c.strokeStyle=COL.ink;c.lineWidth=1.8;c.stroke();}
+ const V=GEO.vault;c.fillStyle=s.locks.vault?'#2e7d52':'#3d4a57';
+ rr(c,V.x,V.y,V.w,V.h,9);c.fill();c.strokeStyle=COL.ink;c.lineWidth=2.6;
+ rr(c,V.x,V.y,V.w,V.h,9);c.stroke();
+ c.fillStyle='#222c35';rr(c,V.x+10,V.y+8,V.w-20,26,6);c.fill();
+ txt(c,s.locks.vault?'OPEN':'CODE '+(s.keyMode==='code'?(s.entry+'___').slice(0,3):'???'),
+  V.x+V.w/2,V.y+22,15,s.locks.vault?'#83cf9f':'#ffd76a','center');
+ drawLock(c,V.x+24,V.y+44,s.locks.vault,'');
+ txt(c,'COIN VAULT',V.x+V.w/2+16,V.y+46,10,COL.cream,'center');
+ const F=GEO.flap;
+ if(s.locks.flap){const dg=c.createRadialGradient(431,402,10,431,402,190);
+  dg.addColorStop(0,'rgba(255,215,106,.85)');dg.addColorStop(1,'rgba(255,215,106,0)');
+  c.fillStyle=dg;c.fillRect(240,300,390,110);}
+ c.fillStyle='#173f43';rr(c,F.x,F.y,F.w,F.h,10);c.fill();
+ c.save();c.translate(F.x,F.y);c.transform(1,0,0,1-s.flapAnim*0.82,0,0);
+ c.fillStyle=s.locks.flap?'#2a7f86':COL.teal;rr(c,0,0,F.w,F.h,10);c.fill();
+ c.strokeStyle=COL.ink;c.lineWidth=3;rr(c,0,0,F.w,F.h,10);c.stroke();
+ txt(c,'PUSH — PRIZE FLAP',F.w/2-14,24,16,COL.cream,'center');
+ txt(c,s.locks.flap?'OPEN! GO!':(s.snackTray>0?'a snack is waiting inside':'lock 3 · key + dial + balance'),
+  F.w/2-14,47,12,s.locks.flap?'#ffd76a':'#bfe3e6','center');
+ c.restore();
+ drawLock(c,F.x+F.w-26,F.y+22,s.locks.flap,'');
+ const D=GEO.drain;c.fillStyle='#5b6a76';rr(c,D.x,D.y,D.w,D.h,8);c.fill();
+ c.strokeStyle=COL.ink;c.lineWidth=2.4;rr(c,D.x,D.y,D.w,D.h,8);c.stroke();
+ c.strokeStyle='#2c343c';c.lineWidth=3;
+ for(let i=0;i<4;i++){c.beginPath();c.moveTo(D.x+9+i*13,D.y+8);c.lineTo(D.x+9+i*13,D.y+D.h-8);c.stroke();}
+ if(!s.clipGot){c.strokeStyle='#e8f2fa';c.lineWidth=2.4;
+  c.beginPath();c.arc(D.x+29,D.y+24+Math.sin(t*4)*1.5,6,0,7);c.stroke();}
+ const P=GEO.panel;c.fillStyle=s.locks.panel?'#2e7d52':'#6b7c8a';
+ rr(c,P.x,P.y,P.w,P.h,9);c.fill();c.strokeStyle=COL.ink;c.lineWidth=2.6;
+ rr(c,P.x,P.y,P.w,P.h,9);c.stroke();
+ txt(c,'SERVICE',P.x+P.w/2,P.y+16,11,COL.cream,'center');
+ txt(c,'PANEL',P.x+P.w/2,P.y+30,11,COL.cream,'center');
+ for(let i=0;i<4;i++){const sx=P.x+13+(i%2)*(P.w-26),sy=P.y+44+((i/2)|0)*13;
+  c.fillStyle=i<s.screws?'#39434d':'#dfe6ec';c.beginPath();c.arc(sx,sy,5,0,7);c.fill();
+  c.strokeStyle=COL.ink;c.lineWidth=1.6;c.stroke();
+  if(i>=s.screws){c.beginPath();c.moveTo(sx-3,sy);c.lineTo(sx+3,sy);c.stroke();}}
+ if(s.locks.panel)txt(c,'MOON·STAR·COIN',P.x+P.w/2,P.y+54,8,'#ffd76a','center');
+ /* falling vended item */
+ if(s.drop){const p=PRODUCTS.find(q=>q.code===s.drop.code);
+  const i=PRODUCTS.indexOf(p),r=productRect(i);
+  c.save();c.translate(r.cx,GEO.boardY[(i/4)|0]+s.drop.y*0.55);c.rotate(s.drop.t*3);
+  c.fillStyle=p.c;rr(c,-17,-13,34,26,6);c.fill();
+  c.strokeStyle=COL.ink;c.lineWidth=2;rr(c,-17,-13,34,26,6);c.stroke();c.restore();}
+ drawCharacter(c,s,t);
+ /* dust motes in the machine light */
+ for(let i=0;i<22;i++){const x=84+((i*97+t*9*(1+i%3))%600),
+   y=92+((i*61+t*5*(1+i%4))%292);
+  c.fillStyle='rgba(255,240,200,.5)';c.beginPath();c.arc(x,y,1.7,0,7);c.fill();}
+ /* glass */
+ c.fillStyle=COL.glass;c.fillRect(62,74,640,328);
+ c.fillStyle='rgba(255,255,255,.13)';
+ const gx=120+((t*14)%760);
+ c.beginPath();c.moveTo(gx,74);c.lineTo(gx+90,74);c.lineTo(gx-40,402);c.lineTo(gx-130,402);
+ c.closePath();c.fill();
+ c.restore();
+ c.strokeStyle=COL.ink;c.lineWidth=3.4;rr(c,62,74,640,328,14);c.stroke();
+ /* focus outline */
+ const foc=hotspots(s).find(h=>h.id===s.focus);
+ if(foc&&!s.over){c.strokeStyle='#ffd76a';c.lineWidth=3;c.setLineDash([7,5]);
+  rr(c,foc.x-3,foc.y-3,foc.w+6,foc.h+6,10);c.stroke();c.setLineDash([]);}
+ /* right column: display, keypad, tilt, dial */
+ c.fillStyle='#7c2a1e';rr(c,710,74,200,328,14);c.fill();
+ c.strokeStyle=COL.ink;c.lineWidth=3;rr(c,710,74,200,328,14);c.stroke();
+ c.fillStyle='#101828';rr(c,720,84,180,30,7);c.fill();
+ const disp=s.keyMode==='code'?('CODE '+(s.entry+'___').slice(0,3))
+  :(s.sel?('SELECT '+s.sel):'SELECT A1–C4');
+ txt(c,disp,810,100,17,'#7df0a8','center');
+ for(const b of keypadButtons(s)){
+  const hot=(b.label==='VEND'&&s.sel.length===2)||(b.label==='ENTER'&&s.entry.length===3);
+  c.fillStyle=hot?COL.green:(b.label.length>2?COL.mustard:COL.cream);
+  rr(c,b.x,b.y,b.w,b.h,8);c.fill();c.strokeStyle=COL.ink;c.lineWidth=2.2;
+  rr(c,b.x,b.y,b.w,b.h,8);c.stroke();
+  txt(c,b.label,b.x+b.w/2,b.y+b.h/2+1,b.label.length>3?10:15,COL.ink,'center');}
+ /* tilt meter */
+ txt(c,'TILT '+tiltOf(s).toFixed(1)+'°',720,268,13,COL.cream,'left');
+ txt(c,balanced(s)?'BALANCED':'JAMMED',900,268,12,balanced(s)?'#83cf9f':'#ff9a8a','right');
+ c.fillStyle='#101828';rr(c,720,280,180,18,8);c.fill();
+ c.fillStyle='rgba(63,174,106,.75)';c.fillRect(720+180*(0.5-1/7),282,180*(2/7),14);
+ const tx=720+180*Math.max(0,Math.min(1,0.5+s.tiltShown/7));
+ c.fillStyle='#ffd76a';c.fillRect(tx-2.5,278,5,22);
+ txt(c,'coins = weight',864,311,9,'#f3c9a8','center');
+ /* dial */
+ const dc=GEO.dial;
+ c.fillStyle='#101828';c.beginPath();c.arc(dc.cx,dc.cy,44,0,7);c.fill();
+ c.strokeStyle=COL.mustard;c.lineWidth=3;c.stroke();
+ DIAL_ICONS.forEach((icon,i)=>{
+  const a=-Math.PI/2+(i-s.dialPos)*Math.PI/4;
+  const x=dc.cx+Math.cos(a)*31,y=dc.cy+Math.sin(a)*31;
+  drawDialIcon(c,icon,x,y,i===s.dialPos?10:7,
+   i===s.dialPos?'#ffd76a':'rgba(246,234,210,.55)');});
+ c.fillStyle=COL.mustard;c.beginPath();c.arc(dc.cx,dc.cy,13,0,7);c.fill();
+ c.strokeStyle=COL.ink;c.lineWidth=2.4;c.stroke();
+ txt(c,'PUSH',dc.cx,dc.cy+1,9,COL.ink,'center');
+ txt(c,'DIAL '+s.dialProg+'/3',dc.cx,dc.cy+56,11,COL.cream,'center');
+ /* tray + shake buttons */
+ for(const [id,label,sub] of [['tray','TRAY','park coins'],['shake','SHAKE','alarm '+s.alarms+'/3']]){
+  const h=hotspots(s).find(q=>q.id===id);
+  c.fillStyle=id==='shake'?'#e05252':COL.tealL;rr(c,h.x,h.y,h.w,h.h,8);c.fill();
+  c.strokeStyle=COL.ink;c.lineWidth=2.2;rr(c,h.x,h.y,h.w,h.h,8);c.stroke();
+  txt(c,label,h.x+h.w/2,h.y+12,13,'#fff','center');
+  txt(c,sub,h.x+h.w/2,h.y+26,9,'rgba(255,255,255,.85)','center');}
+ c.restore();
+ /* particles (screen space) */
+ for(const p of s.particles){c.globalAlpha=Math.max(0,Math.min(1,p.life));
+  c.fillStyle=p.c;c.beginPath();c.arc(p.x,p.y,p.r,0,7);c.fill();}
+ c.globalAlpha=1;
+ /* inventory tray + message */
+ c.fillStyle='#100d24';rr(c,16,416,1248,56,12);c.fill();
+ c.strokeStyle='#57497e';c.lineWidth=2.4;rr(c,16,416,1248,56,12);c.stroke();
+ txt(c,'INVENTORY',30,444,13,'#9d94c4','left');
+ const ids=Object.keys(s.inv).filter(id=>s.inv[id]>0);
+ if(!ids.length)txt(c,'(empty — click things in the room)',150,444,13,'#6f659e','left');
+ ids.slice(0,8).forEach((id,i)=>{
+  const x=142+i*86;
+  c.fillStyle='#241f45';rr(c,x,424,80,40,9);c.fill();
+  c.strokeStyle='#57497e';c.lineWidth=2;rr(c,x,424,80,40,9);c.stroke();
+  drawItemIcon(c,id,x+20,444,0.92);
+  txt(c,{coins:'Coins',bent:'Bent',magnet:'Magnet',driver:'Driver',tape:'Tape',coilkey:'Coil key',soda:'Soda',clip:'Clip',ticket:'Ticket',snack:'Snack'}[id],x+52,436,10,COL.cream,'center');
+  txt(c,'×'+(id==='coins'?s.coins:s.inv[id]),x+52,453,12,'#ffd76a','center');});
+ if(s.msgT>0||s.over)wrap(c,s.msg,850,436,396,13,'#f6ead2',17,'left');
+ else wrap(c,'Click / tap a thing · Tab+Enter works too · H hint',850,444,396,12,'#9d94c4',16,'left');
+ /* overlays */
+ if(s.paused&&!s.over){c.fillStyle='rgba(16,13,36,.72)';c.fillRect(0,44,W,372);
+  txt(c,'PAUSED',640,210,44,'#ffd76a','center');
+  txt(c,'P to resume · R restart · M sound',640,252,17,COL.cream,'center');}
+ if(s.over&&s.overT>1.1){
+  c.fillStyle='rgba(16,13,36,.78)';rr(c,330,120,620,220,18);c.fill();
+  c.strokeStyle=COL.mustard;c.lineWidth=3;rr(c,330,120,620,220,18);c.stroke();
+  const title=s.over==='golden'?'OUT — WITH THE GOLDEN TICKET!':
+   s.over==='out'?'OUT! THE PRIZE ESCAPES!':'RESTOCKED.';
+  txt(c,title,640,168,30,s.over==='restock'?'#ff9a8a':'#ffd76a','center');
+  wrap(c,s.over==='restock'
+   ?'The restock cart rolls up. You are scanned, shelved, and priced at 99 again. Shake less, or reset the alarm with a paperclip.'
+   :'You drop through the prize flap onto the cold platform, scarf flying. The machine hums behind you, one snack lighter and perfectly balanced.',
+   640,212,540,15,COL.cream,21,'center');
+  const feats=Object.keys(s.feats).length;
+  txt(c,'Score '+s.score+' · alarms '+s.alarms+' · hints '+s.hints+
+   ' · feats '+feats+'/8 · '+(s.mode==='rush'?'Rush':'Story'),640,282,15,'#bfe3e6','center');
+  txt(c,'R or click here to play again · T for '+(s.mode==='rush'?'Story':'Restock Rush'),640,312,14,'#9d94c4','center');}
+}
+/* ---------- input: mouse, touch and keyboard share one path ---------- */
+function pressKey(s,label){
+ s.started=true;
+ if(label==='HINT')return hint(s);
+ if(label==='SHAKE')return shakeMachine(s);
+ if(label==='MODE'){s.keyMode=s.keyMode==='code'?'product':'code';s.entry='';s.sel='';
+  say(s,s.keyMode==='code'?'Keypad: code mode. Three digits for the vault.':'Keypad: product mode. Letter, number, VEND.');
+  sfx('beep',700);return true;}
+ if(label==='DEL'){if(s.keyMode==='code')s.entry=s.entry.slice(0,-1);else s.sel=s.sel.slice(0,-1);
+  sfx('beep',500);return true;}
+ if(s.keyMode==='code'){
+  if(label==='ENTER'){if(s.entry.length===3)return enterCode(s,s.entry);
+   say(s,'Three digits. The empty coils know them.');return false;}
+  if(/^[0-9]$/.test(label)&&s.entry.length<3){s.entry+=label;sfx('beep',600+ +label*40);
+   if(s.entry.length===3)return enterCode(s,s.entry);return true;}
+  return false;}
+ if(label==='VEND'){
+  if(s.sel.length!==2){say(s,'Pick a coil first: a letter A–C, then 1–4. B2 is the FIX-IT BAR.');return false;}
+  const code=s.sel;s.sel='';return vend(s,code);}
+ if(/^[ABC]$/.test(label)){s.sel=label;sfx('beep',640);return true;}
+ if(/^[1-4]$/.test(label)){
+  if(s.sel.length===1){s.sel+=label;sfx('beep',760);
+   const p=PRODUCTS.find(q=>q.code===s.sel);
+   say(s,s.sel+' '+(p.name||'EMPTY')+' — '+p.price+' coins. Press VEND.');return true;}
+  say(s,'Letter first: A, B or C.');return false;}
+ return false;
+}
+function activateHotspot(s,id){
+ s.started=true;s.focus=id;
+ const h=hotspots(s).find(q=>q.id===id);
+ if(h){s.char.tx=h.standX;s.char.ty=h.standY;}
+ if(id.startsWith('prod:'))return examine(s,id.slice(5));
+ if(id==='return')return actReturn(s);
+ if(id==='vault')return actVault(s);
+ if(id==='panel')return actPanel(s);
+ if(id==='flap')return actFlap(s);
+ if(id==='drain')return actDrain(s);
+ if(id==='tray')return actTray(s);
+ if(id==='shake')return shakeMachine(s);
+ if(id==='dial')return pressDial(s);
+ return false;
+}
+function activateAt(s,x,y){
+ if(s.over&&s.overT>1.1){Object.assign(s,newGame(s.mode));return 'restart';}
+ if(s.paused){s.paused=false;return 'resume';}
+ for(const b of keypadButtons(s))
+  if(x>=b.x&&x<=b.x+b.w&&y>=b.y&&y<=b.y+b.h){pressKey(s,b.label);return 'key:'+b.label;}
+ /* dial: centre pushes, ring turns toward the side you tap */
+ const dc=GEO.dial,dd=Math.hypot(x-dc.cx,y-dc.cy);
+ if(dd<=46){s.focus='dial';s.started=true;
+  if(dd<=15)pressDial(s);else turnDial(s,x>=dc.cx?1:-1);
+  return 'dial';}
+ /* inventory slots */
+ const ids=Object.keys(s.inv).filter(id=>s.inv[id]>0).slice(0,8);
+ for(let i=0;i<ids.length;i++){const ix=142+i*86;
+  if(x>=ix&&x<=ix+80&&y>=424&&y<=464){const id=ids[i];s.started=true;
+   if(id==='clip')useClip(s);
+   else if(id==='snack'){s.inv.snack--;s.score+=30;sfx('coin');
+    say(s,'You eat the snack. Morale restored. The machine approves.');}
+   else if(id==='soda'){say(s,'Heavy soda: carrying it pulled the tilt left. It stays in your tray — balance is a team sport.');}
+   else say(s,ITEMS[id].name+': '+ITEMS[id].desc);
+   return 'inv:'+id;}}
+ const hs=hotspots(s);
+ for(let i=hs.length-1;i>=0;i--){const h=hs[i];
+  if(x>=h.x&&x<=h.x+h.w&&y>=h.y&&y<=h.y+h.h){activateHotspot(s,h.id);return h.id;}}
+ return null;
+}
+function keyAction(s,key){
+ if(key==='p'||key==='P'){s.paused=!s.paused;return 'pause';}
+ if(key==='r'||key==='R'){Object.assign(s,newGame(s.mode));return 'restart';}
+ if(key==='t'||key==='T'){Object.assign(s,newGame(s.mode==='rush'?'story':'rush'));
+  say(s,s.mode==='rush'?'RESTOCK RUSH: out before the 6:00 cart. Same room, less mercy.':'Story mode. Take your time, snack.');
+  return 'mode';}
+ if(key==='m'||key==='M'){s.muted=!s.muted;if(SFX)SFX.setMuted(s.muted);
+  say(s,s.muted?'Sound off. The machine hums silently.':'Sound on.');return 'mute';}
+ if(s.paused||s.over)return null;
+ if(key==='h'||key==='H')return hint(s)?'hint':null;
+ if(key==='Tab'||key.startsWith('Arrow')){
+  const hs=hotspots(s);let i=hs.findIndex(h=>h.id===s.focus);
+  i=(i+(key==='ArrowLeft'||key==='ArrowUp'?-1:1)+hs.length)%hs.length;
+  s.focus=hs[i].id;s.char.tx=hs[i].standX;s.char.ty=hs[i].standY;return 'focus:'+s.focus;}
+ if(key==='Enter'||key===' '){
+  if(s.keyMode==='code'&&s.entry.length===3)return pressKey(s,'ENTER')?'enter':null;
+  if(s.sel.length===2)return pressKey(s,'VEND')?'vend':null;
+  return activateHotspot(s,s.focus)?s.focus:null;}
+ if(key===','||key==='.')return 'dial:'+turnDial(s,key===','?-1:1);
+ const up=key.toUpperCase();
+ if(/^[ABC0-9]$/.test(up))return pressKey(s,up)?'key:'+up:null;
+ return null;
+}
+/* ---------- screenshot staging: genuine states, reached by playing ---------- */
+function stageShot(n){
+ const s=newGame('story');s.t=8.4;
+ if(n===1){actReturn(s);s.char.x=558;s.char.y=242;s.char.tx=558;s.char.ty=242;
+  s.focus='vault';s.seenClue=true;
+  say(s,'You are the last snack in the machine. Escape through the prize flap — balance first.',9);}
+ if(n===2){actReturn(s);actVault(s);s.entry='74';s.seenClue=true;
+  s.char.x=558;s.char.y=242;s.char.tx=558;s.char.ty=242;s.focus='vault';
+  say(s,'Three empty coils. Three price tags: 7, 4, 9. The clue was in plain sight.',9);}
+ if(n===3){actReturn(s);enterCode(s,VAULT_CODE);vend(s,'B2');
+  for(let i=0;i<4;i++)actPanel(s);vend(s,'C4');
+  pressDial(s);turnDial(s,1);pressDial(s);turnDial(s,1);
+  s.char.x=558;s.char.y=242;s.char.tx=558;s.char.ty=242;s.focus='dial';
+  s.tiltShown=tiltOf(s);
+  say(s,'MOON, STAR… one icon left. Tilt in the green, coil key ready.',9);}
+ if(n===4){actReturn(s);enterCode(s,VAULT_CODE);vend(s,'B2');
+  for(let i=0;i<4;i++)actPanel(s);vend(s,'C4');
+  for(const icon of DIAL_SEQ){while(DIAL_ICONS[s.dialPos]!==icon)turnDial(s,1);pressDial(s);}
+  actFlap(s);actFlap(s);s.overT=-2.6;s.flapAnim=1;s.tiltShown=tiltOf(s);
+  s.char.x=431;s.char.y=404;s.char.tx=431;s.char.ty=404;s.focus='flap';
+  for(let i=0;i<40;i++)step(s,1/60);
+  s.char.y=404;burst(s,431,372,46,'#ffd76a',300);burst(s,431,372,30,'#83cf9f',240);say(s,'OUT — through the prize flap, before restock.',9);}
+ return s;
+}
+/* ---------- browser boot ---------- */
+if(typeof document!=='undefined'&&document.getElementById){
+ const cv=document.getElementById('cv');
+ if(cv&&cv.getContext){
+  const ctx=cv.getContext('2d');
+  const params=new URLSearchParams(location.search);
+  const shot=params.get('shot');
+  let state=shot?stageShot(+shot):newGame(params.get('mode')==='rush'?'rush':'story');
+  if(!shot)SFX=makeAudio();
+  let last=performance.now(),trainSfxDone=false;
+  function frame(now){
+   const dt=Math.min(0.05,(now-last)/1000||0.016);last=now;
+   if(!state.paused)step(state,dt);
+   if(state.trainT<0&&!trainSfxDone){trainSfxDone=true;if(SFX)SFX.play('train');}
+   if(state.trainT>0)trainSfxDone=false;
+   draw(ctx,state);
+   requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+  function toGame(e){const r=cv.getBoundingClientRect();
+   return {x:(e.clientX-r.left)/r.width*W,y:(e.clientY-r.top)/r.height*H};}
+  cv.addEventListener('pointerdown',e=>{e.preventDefault();
+   const p=toGame(e);activateAt(state,p.x,p.y);});
+  cv.addEventListener('pointermove',e=>{const p=toGame(e);
+   const h=hotspots(state).find(q=>p.x>=q.x&&p.x<=q.x+q.w&&p.y>=q.y&&p.y<=q.y+q.h);
+   if(h)state.focus=h.id;});
+  addEventListener('keydown',e=>{
+   if(['Tab',' '].includes(e.key))e.preventDefault();
+   keyAction(state,e.key);});
+ }
+}
+if(typeof module!=='undefined'&&module.exports){
+ module.exports={PRODUCTS,ITEMS,FEATS,HINTS,VAULT_CODE,DIAL_SEQ,DIAL_ICONS,
+  newGame,tiltOf,balanced,objective,actReturn,actVault,enterCode,vend,
+  shakeMachine,actPanel,turnDial,pressDial,actTray,actDrain,useClip,actFlap,
+  hint,examine,step,solveActions,pressKey,activateHotspot,activateAt,
+  keyAction,stageShot,hotspots,keypadButtons,makeAudio,
+  setSFX:function(v){SFX=v;}};
+}
+</script>
+</body></html>
